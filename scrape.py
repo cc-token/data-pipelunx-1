@@ -34,7 +34,7 @@ DETAIL_URL = "https://csqaq.com/goods/{goods_id}"
 RESULT_FILE = "result.json"
 
 CHART_SCROLL_TIMES = int(os.environ.get("CHART_SCROLL_TIMES", "10"))
-SINGLE_ITEM_TIMEOUT = int(os.environ.get("SINGLE_ITEM_TIMEOUT", "120"))
+SINGLE_ITEM_TIMEOUT = int(os.environ.get("SINGLE_ITEM_TIMEOUT", "150"))
 SCROLL_1H_TIMES = int(os.environ.get("SCROLL_1H_TIMES", "5"))
 
 # API URL 模式（用于智能等待关键 API 返回）
@@ -536,7 +536,7 @@ def scrape_one(page, goods_id, item_name=None):
 
         # 轮询等待真正的 1h chartAll 响应（避免被迟到的日线响应提前打断）
         v10_start = time.time()
-        v10_success = wait_for_new_kline_period(page, chart_responses, before_chart_count, expected_period="1h", timeout=8)
+        v10_success = wait_for_new_kline_period(page, chart_responses, before_chart_count, expected_period="1h", timeout=5)
         h1_consumed_idx = len(chart_responses)
 
         if v10_success:
