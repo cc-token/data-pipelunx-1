@@ -357,15 +357,16 @@ def scrape_one(page, goods_id, item_name=None):
         }""")
         wait_network_idle(page)
 
-        # 4. 切换平台到悠悠有品 + 等待网络空闲
+        # 4. 切换平台到悠悠有品 + 等待网络空闲（优先用 Playwright 原生 select_option，确保 React 受控组件同步）
         print(f"  [4] 切换平台到悠悠有品（等待网络空闲）...", flush=True)
         select_info = page.evaluate("""() => {
             const selects = document.querySelectorAll('select');
-            for (const sel of selects) {
+            for (let idx = 0; idx < selects.length; idx++) {
+                const sel = selects[idx];
                 const options = Array.from(sel.options).map(o => ({text: o.text, value: o.value}));
                 const target = options.find(o => o.text === '悠悠有品');
                 if (target) {
-                    return {value: target.value, already_selected: sel.value === target.value};
+                    return {index: idx, value: target.value, already_selected: sel.value === target.value};
                 }
             }
             return null;
@@ -374,18 +375,21 @@ def scrape_one(page, goods_id, item_name=None):
         before_platform_count = len(chart_responses)
         if select_info and not select_info.get("already_selected"):
             before_platform_count = len(chart_responses)
-            page.evaluate("""(targetValue) => {
-                const selects = document.querySelectorAll('select');
-                for (const sel of selects) {
-                    if (Array.from(sel.options).some(o => o.text === '悠悠有品')) {
-                        sel.value = targetValue;
-                        sel.dispatchEvent(new Event('change', {bubbles: true}));
-                        sel.dispatchEvent(new Event('input', {bubbles: true}));
-                        return true;
+            try:
+                page.locator("select").nth(select_info["index"]).select_option(value=select_info["value"])
+            except Exception:
+                page.evaluate("""(targetValue) => {
+                    const selects = document.querySelectorAll('select');
+                    for (const sel of selects) {
+                        if (Array.from(sel.options).some(o => o.text === '悠悠有品')) {
+                            sel.value = targetValue;
+                            sel.dispatchEvent(new Event('change', {bubbles: true}));
+                            sel.dispatchEvent(new Event('input', {bubbles: true}));
+                            return true;
+                        }
                     }
-                }
-                return false;
-            }""", select_info["value"])
+                    return false;
+                }""", select_info["value"])
             wait_network_idle(page)
             platform_switched = True
             print(f"      ✓ 切换完成", flush=True)
@@ -537,20 +541,34 @@ def scrape_one(page, goods_id, item_name=None):
             }""")
             wait_network_idle(page)
 
-            # 切换平台到悠悠有品
-            if select_info:
-                page.evaluate("""(targetValue) => {
-                    const selects = document.querySelectorAll('select');
-                    for (const sel of selects) {
-                        if (Array.from(sel.options).some(o => o.text === '悠悠有品')) {
-                            sel.value = targetValue;
-                            sel.dispatchEvent(new Event('change', {bubbles: true}));
-                            sel.dispatchEvent(new Event('input', {bubbles: true}));
-                            return true;
-                        }
+            # 切换平台到悠悠有品（仅未选中时用原生 select_option 切换）
+            v9_sel = page.evaluate("""() => {
+                const selects = document.querySelectorAll('select');
+                for (let idx = 0; idx < selects.length; idx++) {
+                    const sel = selects[idx];
+                    const target = Array.from(sel.options).find(o => o.text === '悠悠有品');
+                    if (target) {
+                        return {index: idx, value: target.value, already_selected: sel.value === target.value};
                     }
-                    return false;
-                }""", select_info["value"])
+                }
+                return null;
+            }""")
+            if v9_sel and not v9_sel.get("already_selected"):
+                try:
+                    page.locator("select").nth(v9_sel["index"]).select_option(value=v9_sel["value"])
+                except Exception:
+                    page.evaluate("""(targetValue) => {
+                        const selects = document.querySelectorAll('select');
+                        for (const sel of selects) {
+                            if (Array.from(sel.options).some(o => o.text === '悠悠有品')) {
+                                sel.value = targetValue;
+                                sel.dispatchEvent(new Event('change', {bubbles: true}));
+                                sel.dispatchEvent(new Event('input', {bubbles: true}));
+                                return true;
+                            }
+                        }
+                        return false;
+                    }""", v9_sel["value"])
                 wait_network_idle(page)
 
             # 切换日线（激活）
@@ -577,7 +595,7 @@ def scrape_one(page, goods_id, item_name=None):
             }""")
 
             if not wait_for_new_response(page, chart_responses, before_chart_count, timeout=20):
-                print(f"      V9 补救也失败", flush=True)
+                print(f"      V9 补救也失败（无新响应）", flush=True)
             else:
                 page.wait_for_timeout(2000)
                 h1_consumed_idx = len(chart_responses)
@@ -588,6 +606,9 @@ def scrape_one(page, goods_id, item_name=None):
                     all_chart_1h.extend(init_1h)
                     h1_switched = True
                     print(f"      ✓ V9 补救成功: 1 小时 {len(init_1h)} 条（{h1_batches} 批）", flush=True)
+                else:
+                    periods_seen = [_infer_kline_period(_safe_parse_chart_list(b)) for b in chart_responses[before_chart_count:h1_consumed_idx]]
+                    print(f"      V9 补救未获 1h（新响应周期: {periods_seen}）", flush=True)
 
         # 7.5. 1h 翻页（G 策略：500ms wheel + networkidle + API计数 + 2000ms）
         if h1_switched:
